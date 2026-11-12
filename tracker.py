@@ -55,6 +55,15 @@ TLD_COUNTRY = {
 
 US_NAMES = {"united states", "us", "usa", ""}
 
+# Acronym-only hits matching these are a different "CAIDP" and are moved to
+# excluded_mentions.csv. Côte d'Ivoire's public-records commission is also
+# called CAIDP. Add new patterns here as you find them.
+EXCLUDE_PATTERNS = re.compile(
+    r"c[oô]te d.ivoire|ivoirien|commissaire|acc[eè]s .{0,3}l.information|\baip\b",
+    re.I,
+)
+EXCLUDED_FILE = os.path.join(HERE, "excluded_mentions.csv")
+
 
 # ---------- helpers ----------
 
@@ -128,6 +137,14 @@ def classify(mention, outlets):
     if mention["outlet_country"].strip().lower() not in US_NAMES:
         mention["outlet_type"] = "International"
     return mention
+
+
+def is_unrelated(mention):
+    """True for acronym-only hits that match a known other 'CAIDP'."""
+    if "full name" in mention["search_term"]:
+        return False
+    text = f'{mention["headline"]} {mention["outlet"]} {mention["web_address"]}'
+    return bool(EXCLUDE_PATTERNS.search(text)) or mention["web_address"].endswith(".ci")
 
 
 def flag_for_review(mention):
@@ -330,16 +347,20 @@ def run(days=30, session=requests, pause=10):
             m["outlet_country"] = ""
         flag_for_review(classify(m, outlets))
     combined = dedupe(previous + pulled)
+    excluded = [m for m in combined if is_unrelated(m)]
+    combined = [m for m in combined if not is_unrelated(m)]
     combined.sort(key=lambda m: m["date"], reverse=True)
     write_csv(MENTIONS_FILE, combined, COLUMNS)
+    old_excluded = read_mentions(EXCLUDED_FILE)
+    write_csv(EXCLUDED_FILE, dedupe(old_excluded + excluded), COLUMNS)
 
     unclassified = sorted({(m["outlet"], m["web_address"]) for m in combined
                            if m["outlet_type"] == "Unclassified"})
     write_csv(REVIEW_FILE, [{"outlet": o, "domain": d} for o, d in unclassified],
               ["outlet", "domain"])
 
-    print(f"\nPulled {len(pulled)} raw results; {len(combined) - before} new mentions; "
-          f"{len(combined)} total in mentions.csv")
+    print(f"\nPulled {len(pulled)} raw results; {len(combined)} total in mentions.csv")
+    print(f"{len(excluded)} unrelated 'CAIDP' results moved to excluded_mentions.csv")
     print(f"{len(unclassified)} outlets need a type in outlets.csv (see unclassified_outlets.csv)")
     return combined
 

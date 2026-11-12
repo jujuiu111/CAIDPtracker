@@ -117,3 +117,13 @@ def test_social_posts_dropped_and_editions_searched():
     assert len(urls) == len(tracker.GOOGLE_EDITIONS)
     assert all("after%3A" in u for u in urls)
     assert all(r["web_address"] != "linkedin.com" for r in rows)
+
+
+def test_ivory_coast_caidp_excluded():
+    other = {"headline": "Six nouveaux commissaires de la CAIDP prêtent serment",
+             "outlet": "AIP - Agence Ivoirienne de Presse", "web_address": "aip.ci",
+             "search_term": "acronym"}
+    ours = {"headline": "CAIDP urges AI treaty", "outlet": "Tech Policy Press",
+            "web_address": "techpolicy.press", "search_term": "acronym"}
+    assert tracker.is_unrelated(other)
+    assert not tracker.is_unrelated(ours)
