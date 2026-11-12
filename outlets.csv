@@ -1,0 +1,49 @@
+outlet,domain,type,country,source
+The New York Times,nytimes.com,Mainstream,United States,Baseline (peer coverage)
+The Washington Post,washingtonpost.com,Mainstream,United States,Journalist List
+The Wall Street Journal,wsj.com,Mainstream,United States,Journalist List
+The Atlantic,theatlantic.com,Mainstream,United States,Journalist List
+Axios,axios.com,Mainstream,United States,Journalist List
+Forbes,forbes.com,Mainstream,United States,Baseline (CAIDP)
+NPR,npr.org,Mainstream,United States,Baseline (CAIDP)
+CNN,cnn.com,Mainstream,United States,Baseline (peer coverage)
+CNBC,cnbc.com,Mainstream,United States,Baseline (peer coverage)
+TIME,time.com,Mainstream,United States,Baseline (peer coverage)
+Bloomberg,bloomberg.com,Mainstream,United States,Journalist List
+Associated Press,apnews.com,Mainstream,United States,Baseline (peer coverage)
+Reuters,reuters.com,International,United Kingdom,Baseline (CAIDP 2023)
+The Intercept,theintercept.com,Mainstream,United States,Baseline (peer coverage)
+The New Republic,newrepublic.com,Mainstream,United States,Baseline (peer coverage)
+Mother Jones,motherjones.com,Mainstream,United States,Baseline (peer coverage)
+WBUR,wbur.org,Mainstream,United States,Baseline (peer coverage)
+Alabama Reflector,alabamareflector.com,Mainstream,United States,Baseline (CAIDP)
+Utah News Dispatch,utahnewsdispatch.com,Mainstream,United States,Baseline (CAIDP)
+TechCrunch,techcrunch.com,Tech trade,United States,Journalist List
+WIRED,wired.com,Tech trade,United States,Journalist List
+Gizmodo,gizmodo.com,Tech trade,United States,Baseline (CAIDP)
+Mashable,mashable.com,Tech trade,United States,Baseline (peer coverage)
+MediaPost,mediapost.com,Tech trade,United States,Baseline (peer coverage)
+Biometric Update,biometricupdate.com,Tech trade,United States,Baseline (peer coverage)
+FedScoop,fedscoop.com,Tech trade,United States,Baseline (peer coverage)
+Nextgov,nextgov.com,Tech trade,United States,Baseline (peer coverage)
+Transformer,transformernews.ai,Tech trade,United States,Baseline (CAIDP)
+POLITICO,politico.com,Policy,United States,Journalist List
+Tech Policy Press,techpolicy.press,Policy,United States,Baseline (CAIDP)
+Lawfare,lawfaremedia.org,Policy,United States,Baseline (CAIDP)
+Atlantic Council,atlanticcouncil.org,Policy,United States,Baseline (CAIDP)
+Inside Philanthropy,insidephilanthropy.com,Policy,United States,Baseline (CAIDP)
+The Chronicle of Philanthropy,philanthropy.com,Policy,United States,Baseline (CAIDP)
+Reboot Democracy,rebootdemocracy.ai,Policy,United States,Baseline (CAIDP)
+I·CONnect,iconnectblog.com,Policy,United States,Baseline (CAIDP)
+Legis1,legis1.com,Policy,United States,Baseline (CAIDP)
+MLex,mlex.com,Policy,United Kingdom,Baseline (CAIDP)
+Democracy Docket,democracydocket.com,Policy,United States,Baseline (peer coverage)
+Privacy Daily,privacydaily.com,Policy,United States,Baseline (peer coverage)
+Nature,nature.com,Policy,United Kingdom,Baseline (peer coverage)
+The Guardian,theguardian.com,International,United Kingdom,Journalist List
+POLITICO Europe,politico.eu,International,Belgium,Journalist List
+IBA Global Insight,ibanet.org,International,United Kingdom,Baseline (CAIDP)
+The Korea Herald,koreaherald.com,International,South Korea,Baseline (CAIDP)
+Herald Business,heraldcorp.com,International,South Korea,Baseline (CAIDP)
+Al Jazeera,aljazeera.com,International,Qatar,Baseline (peer coverage)
+France 24,france24.com,International,France,Baseline (peer coverage)
