@@ -143,6 +143,22 @@ def flag_for_review(mention):
 
 # ---------- sources ----------
 
+def get_with_retry(session, url, tries=5, wait=15):
+    """GDELT returns 429 when called too often. Wait and retry, doubling the
+    wait each time (15s, 30s, 60s, 120s)."""
+    for attempt in range(tries):
+        r = session.get(url, timeout=30)
+        if getattr(r, "status_code", 200) != 429:
+            r.raise_for_status()
+            return r
+        if attempt < tries - 1:
+            print(f"    GDELT busy (429), waiting {wait}s and retrying...")
+            time.sleep(wait)
+            wait *= 2
+    r.raise_for_status()
+    return r
+
+
 def fetch_gdelt(term_label, query, days, session=requests):
     """GDELT DOC 2.0 API, article list mode."""
     url = (
@@ -150,9 +166,11 @@ def fetch_gdelt(term_label, query, days, session=requests):
         + quote(query)
         + f"&mode=artlist&format=json&maxrecords=250&timespan={days}d&sort=datedesc"
     )
-    r = session.get(url, timeout=30)
-    r.raise_for_status()
-    data = r.json() if r.text.strip() else {}
+    r = get_with_retry(session, url)
+    try:
+        data = r.json() if r.text.strip() else {}
+    except ValueError:  # GDELT sometimes answers with a plain-text error
+        raise RuntimeError(r.text.strip()[:200])
     return [parse_gdelt_article(a, term_label) for a in data.get("articles", [])]
 
 
@@ -268,7 +286,7 @@ def write_csv(path, rows, columns):
         w.writerows(rows)
 
 
-def run(days=30, session=requests, pause=6):
+def run(days=30, session=requests, pause=10):
     outlets = load_outlets()
     pulled = []
     for label, query in SEARCH_TERMS.items():
