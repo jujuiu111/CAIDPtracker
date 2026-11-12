@@ -50,6 +50,7 @@ TLD_COUNTRY = {
     "eu": "European Union", "it": "Italy", "es": "Spain", "nl": "Netherlands",
     "be": "Belgium", "ch": "Switzerland", "sg": "Singapore", "mx": "Mexico",
     "ng": "Nigeria", "ke": "Kenya", "ph": "Philippines", "tr": "Turkey",
+    "uy": "Uruguay", "cl": "Chile", "ar": "Argentina", "co": "Colombia", "pe": "Peru",
 }
 
 US_NAMES = {"united states", "us", "usa", ""}
@@ -171,7 +172,8 @@ def fetch_gdelt(term_label, query, days, session=requests):
         data = r.json() if r.text.strip() else {}
     except ValueError:  # GDELT sometimes answers with a plain-text error
         raise RuntimeError(r.text.strip()[:200])
-    return [parse_gdelt_article(a, term_label) for a in data.get("articles", [])]
+    rows = [parse_gdelt_article(a, term_label) for a in data.get("articles", [])]
+    return [m for m in rows if m["web_address"] not in SOCIAL_DOMAINS]
 
 
 def parse_gdelt_article(a, term_label):
@@ -193,16 +195,32 @@ def parse_gdelt_article(a, term_label):
     }
 
 
+# Google News editions to search. The U.S. English edition misses
+# Spanish-language and other international coverage, so search several.
+GOOGLE_EDITIONS = [
+    ("en-US", "US", "US:en"),
+    ("en-GB", "GB", "GB:en"),
+    ("es-419", "MX", "MX:es-419"),
+    ("fr", "FR", "FR:fr"),
+]
+
+# Social platforms are not news coverage and are dropped.
+SOCIAL_DOMAINS = {"linkedin.com", "x.com", "twitter.com", "facebook.com",
+                  "instagram.com", "youtube.com", "tiktok.com", "reddit.com"}
+
+
 def fetch_google_news(term_label, query, days, session=requests):
-    """Google News RSS search, limited to the last N days."""
-    url = (
-        "https://news.google.com/rss/search?q="
-        + quote(f"{query} when:{days}d")
-        + "&hl=en-US&gl=US&ceid=US:en"
-    )
-    r = session.get(url, timeout=30)
-    r.raise_for_status()
-    return parse_google_rss(r.text, term_label)
+    """Google News RSS search across several editions. Uses an after: date
+    rather than when:Nd, which drops stories the outlet dated in the future."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    rows = []
+    for hl, gl, ceid in GOOGLE_EDITIONS:
+        url = ("https://news.google.com/rss/search?q=" + quote(f"{query} after:{since}")
+               + f"&hl={hl}&gl={gl}&ceid={ceid}")
+        r = session.get(url, timeout=30)
+        r.raise_for_status()
+        rows.extend(parse_google_rss(r.text, term_label))
+    return [m for m in rows if domain_of(m["web_address"]) not in SOCIAL_DOMAINS]
 
 
 def parse_google_rss(xml_text, term_label):
@@ -306,6 +324,11 @@ def run(days=30, session=requests, pause=10):
 
     previous = read_mentions()
     before = len(previous)
+    # Re-tag saved mentions so edits to outlets.csv apply to old rows too.
+    for m in previous:
+        if m.get("outlet_type") == "Unclassified":
+            m["outlet_country"] = ""
+        flag_for_review(classify(m, outlets))
     combined = dedupe(previous + pulled)
     combined.sort(key=lambda m: m["date"], reverse=True)
     write_csv(MENTIONS_FILE, combined, COLUMNS)

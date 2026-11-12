@@ -86,3 +86,34 @@ def test_full_run_dedupes_across_sources_and_repeat_runs(tmp_path, monkeypatch):
     # running again must not add duplicates
     second = tracker.run(days=30, session=FakeSession(), pause=0)
     assert len(second) == 4
+
+
+def test_gdelt_retries_after_429(monkeypatch):
+    monkeypatch.setattr(tracker.time, "sleep", lambda s: None)
+
+    class Busy(FakeResp):
+        status_code = 429
+
+    class Session:
+        calls = 0
+
+        def get(self, url, timeout=None):
+            Session.calls += 1
+            return Busy("") if Session.calls < 3 else FakeResp(json.dumps(GDELT_JSON))
+
+    rows = tracker.fetch_gdelt("full name", '"x"', 30, session=Session())
+    assert len(rows) == 3 and Session.calls == 3
+
+
+def test_social_posts_dropped_and_editions_searched():
+    urls = []
+
+    class Session:
+        def get(self, url, timeout=None):
+            urls.append(url)
+            return FakeResp(GOOGLE_RSS.replace("https://www.techpolicy.press", "https://www.linkedin.com"))
+
+    rows = tracker.fetch_google_news("full name", '"x"', 30, session=Session())
+    assert len(urls) == len(tracker.GOOGLE_EDITIONS)
+    assert all("after%3A" in u for u in urls)
+    assert all(r["web_address"] != "linkedin.com" for r in rows)
