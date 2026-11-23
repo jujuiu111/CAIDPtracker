@@ -375,7 +375,7 @@ def run(days=30, session=requests, pause=20):
                 else "full name"
             )
 
-            for fetch in (fetch_google_news):
+            for fetch in (fetch_google_news,):
                 try:
                     rows = fetch(label, query, days, session=session)
 
