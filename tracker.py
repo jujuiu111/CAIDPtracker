@@ -363,7 +363,7 @@ def write_csv(path, rows, columns):
 
 
 
-def run(days=30, session=requests, pause=10):
+def run(days=30, session=requests, pause=20):
     outlets = load_outlets()
     pulled = []
 
@@ -375,7 +375,7 @@ def run(days=30, session=requests, pause=10):
                 else "full name"
             )
 
-            for fetch in (fetch_gdelt, fetch_google_news):
+            for fetch in (fetch_google_news):
                 try:
                     rows = fetch(label, query, days, session=session)
 
