@@ -26,14 +26,43 @@ OUTLETS_FILE = os.path.join(HERE, "outlets.csv")
 MENTIONS_FILE = os.path.join(HERE, "mentions.csv")
 REVIEW_FILE = os.path.join(HERE, "unclassified_outlets.csv")
 
-SEARCH_TERMS = {
-    "full name": '"Center for AI and Digital Policy"',
-    "acronym": "CAIDP",
+ORGANIZATIONS = {
+    "CAIDP": [
+        '"Center for AI and Digital Policy"',
+        "CAIDP",
+    ],
+    "EPIC": [
+        '"Electronic Privacy Information Center"',
+    ],
+    "AI Now": [
+        '"AI Now Institute"',
+    ],
+    "Stanford HAI": [
+        '"Stanford Institute for Human-Centered Artificial Intelligence"',
+        '"Stanford HAI"',
+    ],
+    "FLI": [
+        '"Future of Life Institute"',
+    ],
+    "Data & Society": [
+        '"Data & Society Research Institute"',
+        '"Data & Society"',
+    ],
 }
 
 COLUMNS = [
-    "date", "headline", "outlet", "web_address", "link", "outlet_country",
-    "outlet_type", "found_by", "search_term", "needs_review", "first_seen",
+    "organization",
+    "date",
+    "headline",
+    "outlet",
+    "web_address",
+    "link",
+    "outlet_country",
+    "outlet_type",
+    "found_by",
+    "search_term",
+    "needs_review",
+    "first_seen",
 ]
 
 # Words that suggest an "acronym only" hit is really about AI policy.
@@ -141,6 +170,8 @@ def classify(mention, outlets):
 
 def is_unrelated(mention):
     """True for acronym-only hits that match a known other 'CAIDP'."""
+    if mention.get("organization") not in (None, "CAIDP"):
+        return False
     if "full name" in mention["search_term"]:
         return False
     text = f'{mention["headline"]} {mention["outlet"]} {mention["web_address"]}'
@@ -269,13 +300,23 @@ def parse_google_rss(xml_text, term_label):
 
 # ---------- dedupe ----------
 
+
 def keys_for(m):
-    """Two ways a mention can match another: same URL, or same headline at
-    the same outlet (Google News links are redirects, so URLs differ)."""
-    keys = {"t:" + normalize_title(m["headline"]) + "|" + m["web_address"]}
+    org = m.get("organization") or "CAIDP"
+
+    keys = {
+        "t:" + org + "|" +
+        normalize_title(m["headline"]) +
+        "|" + m["web_address"]
+    }
+
     if m["link"] and "news.google.com" not in m["link"]:
-        keys.add("u:" + normalize_url(m["link"]))
+        keys.add(
+            "u:" + org + "|" + normalize_url(m["link"])
+        )
+
     return keys
+
 
 
 def merge(existing, new):
@@ -321,18 +362,40 @@ def write_csv(path, rows, columns):
         w.writerows(rows)
 
 
+
 def run(days=30, session=requests, pause=10):
     outlets = load_outlets()
     pulled = []
-    for label, query in SEARCH_TERMS.items():
-        for fetch in (fetch_gdelt, fetch_google_news):
-            try:
-                rows = fetch(label, query, days, session=session)
-                print(f"  {fetch.__name__:<18} {label:<10} {len(rows):>4} results")
-                pulled.extend(rows)
-            except Exception as e:  # keep going if one source fails
-                print(f"  {fetch.__name__} {label} failed: {e}")
-            time.sleep(pause)  # GDELT allows about one request every 5 seconds
+
+    for organization, queries in ORGANIZATIONS.items():
+        for query in queries:
+            label = (
+                "acronym"
+                if organization == "CAIDP" and query == "CAIDP"
+                else "full name"
+            )
+
+            for fetch in (fetch_gdelt, fetch_google_news):
+                try:
+                    rows = fetch(label, query, days, session=session)
+
+                    for row in rows:
+                        row["organization"] = organization
+
+                    print(
+                        f"{organization}: {fetch.__name__}: "
+                        f"{len(rows)} results"
+                    )
+
+                    pulled.extend(rows)
+
+                except Exception as e:
+                    print(
+                        f"{organization}: {fetch.__name__} failed: {e}"
+                    )
+
+                time.sleep(pause)
+
 
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     for m in pulled:
