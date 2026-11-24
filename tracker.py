@@ -348,12 +348,15 @@ def dedupe(mentions):
 
 # ---------- run ----------
 
-def read_mentions(path=MENTIONS_FILE):
+def read_mentions(path=None):
+    if path is None:
+        path = MENTIONS_FILE
+
     if not os.path.exists(path):
         return []
+
     with open(path, newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
-
 
 def write_csv(path, rows, columns):
     with open(path, "w", newline="", encoding="utf-8") as f:
