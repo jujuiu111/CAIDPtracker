@@ -87,8 +87,6 @@ def test_full_run_dedupes_across_sources_and_repeat_runs(
     monkeypatch.setattr(
         tracker, "EXCLUDED_FILE", str(tmp_path / "excluded.csv")
     )
-
-    # Test one organization using the current Google News setup
     monkeypatch.setattr(
         tracker,
         "ORGANIZATIONS",
@@ -99,16 +97,15 @@ def test_full_run_dedupes_across_sources_and_repeat_runs(
         days=30, session=FakeSession(), pause=0
     )
 
-    # Google News returns 2 unique stories across 4 editions
     assert len(first) == 2
     assert all(r["organization"] == "CAIDP" for r in first)
 
-    # Running again should not create duplicates
     second = tracker.run(
         days=30, session=FakeSession(), pause=0
     )
 
     assert len(second) == 2
+
 
 
 
