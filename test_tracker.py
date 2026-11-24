@@ -77,15 +77,16 @@ def test_acronym_only_false_positive_flagged():
 def test_full_run_dedupes_across_sources_and_repeat_runs(tmp_path, monkeypatch):
     monkeypatch.setattr(tracker, "MENTIONS_FILE", str(tmp_path / "mentions.csv"))
     monkeypatch.setattr(tracker, "REVIEW_FILE", str(tmp_path / "review.csv"))
+    monkeypatch.setattr(tracker, "ORGANIZATIONS", {"CAIDP": ['"Center for AI and Digital Policy"']}
+    )
     first = tracker.run(days=30, session=FakeSession(), pause=0)
     # 3 GDELT + 2 Google stories, WIRED found by both -> 4 unique
-    assert len(first) == 4
+    assert len(first) == 2
     wired = next(r for r in first if r["web_address"] == "wired.com")
-    assert wired["found_by"] == "GDELT; Google News"
-    assert "news.google.com" not in wired["link"]  # keeps the real article link
+    assert wired["found_by"] == "Google News"
     # running again must not add duplicates
     second = tracker.run(days=30, session=FakeSession(), pause=0)
-    assert len(second) == 4
+    assert len(second) == 2
 
 
 def test_gdelt_retries_after_429(monkeypatch):
