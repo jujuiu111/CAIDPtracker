@@ -12,8 +12,11 @@ from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from google import genai
 from google.genai import types
+from google.genai.errors import APIError
 
 CACHE_FILE = "raw_mentions_cache.json"
+PARTIAL_FILE = "tagged_mentions_partial.json"
+MODEL_NAME = "gemini-3.8-flash"
 
 ORGS = [
     {
@@ -111,7 +114,7 @@ def fetch_google_news_rss_with_backoff(org_cfg, max_retries=3):
         except urllib.error.HTTPError as e:
             if e.code == 429 and attempt < max_retries:
                 wait_s = 25 * (attempt + 1)
-                print(f"  RSS 429 rate-limit on {org_cfg['org']}; sleeping {wait_s}s (attempt {attempt + 1}/{max_retries})...")
+                print(f"  RSS 429 on {org_cfg['org']}; sleeping {wait_s}s...")
                 time.sleep(wait_s)
             else:
                 raise
@@ -154,21 +157,17 @@ def fetch_google_news_rss_with_backoff(org_cfg, max_retries=3):
         })
     return cleaned
 
-# Load existing cache if present so completed orgs aren't re-fetched
 cached_by_org = {}
 if os.path.exists(CACHE_FILE):
-    try:
-        with open(CACHE_FILE, "r", encoding="utf-8") as f:
-            cached_by_org = json.load(f)
-    except Exception:
-        cached_by_org = {}
+    with open(CACHE_FILE, "r", encoding="utf-8") as f:
+        cached_by_org = json.load(f)
 
 all_articles = []
 use_rss_only = False
 
 for cfg in ORGS:
     org_name = cfg["org"]
-    if org_name in cached_by_org and len(cached_by_org[org_name]) > 0:
+    if cached_by_org.get(org_name):
         rows = cached_by_org[org_name]
         print(f"[Cached] {org_name}: {len(rows)} external mentions")
         all_articles.extend(rows)
@@ -194,13 +193,17 @@ for cfg in ORGS:
     with open(CACHE_FILE, "w", encoding="utf-8") as f:
         json.dump(cached_by_org, f, indent=2)
     all_articles.extend(rows)
-    time.sleep(12)
+    time.sleep(10)
 
-print(f"\nTotal raw external mentions ready for Gemini classification: {len(all_articles)}")
+print(f"\nTotal raw external mentions fetched: {len(all_articles)}")
 
 client = genai.Client()
 
-def classify_batch(batch):
+def classify_batch_with_retry(batch, max_attempts=5):
+    compact = [
+        {"idx": i, "organization": a["organization"], "title": a["title"], "domain": a["domain"]}
+        for i, a in enumerate(batch)
+    ]
     prompt = f"""
 Classify each external news mention of the target organization.
 1. "role_tag": Choose strictly ONE of:
@@ -209,28 +212,40 @@ Classify each external news mention of the target organization.
    - "advocate" (organization's petition, amicus brief, policy letter, or campaign covered)
    - "criticized" (organization or its positions critiqued or challenged)
    - "false positive" (unrelated acronym or wrong entity)
-2. "staff_oped": Boolean (true if the piece is an op-ed, guest essay, or bylined commentary authored by the organization's staff; false otherwise — keep op-eds strictly separate from third-party quotes).
+2. "staff_oped": Boolean (true if the piece is an op-ed, guest essay, or bylined commentary authored by the organization's staff; false otherwise).
 3. "outlet_tier": Choose ONE of ["Major National / Global", "Tech & Policy Trade", "Academic / Institutional", "Regional / Syndicated / Other"].
 
-Use only the provided metadata. Return a JSON array matching input order with keys: url, role_tag, staff_oped, outlet_tier, rationale.
+Return a JSON array with keys: idx, role_tag, staff_oped, outlet_tier, rationale (1 short sentence).
 
 Articles:
-{json.dumps(batch, indent=2)}
+{json.dumps(compact)}
 """
-    resp = client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=prompt,
-        config=types.GenerateContentConfig(response_mime_type="application/json"),
-    )
-    return json.loads(resp.text)
+    for attempt in range(1, max_attempts + 1):
+        try:
+            resp = client.models.generate_content(
+                model=MODEL_NAME,
+                contents=prompt,
+                config=types.GenerateContentConfig(response_mime_type="application/json"),
+            )
+            return json.loads(resp.text)
+        except APIError as e:
+            if e.code in (503, 429, 500) and attempt < max_attempts:
+                wait_s = 10 * attempt
+                print(f"  Gemini {e.code} on batch; retrying in {wait_s}s (attempt {attempt}/{max_attempts})...")
+                time.sleep(wait_s)
+            else:
+                raise
 
 tagged_rows = []
-BATCH_SIZE = 40
-for i in range(0, len(all_articles), BATCH_SIZE):
-    batch = all_articles[i : i + BATCH_SIZE]
-    preds = {p["url"]: p for p in classify_batch(batch)}
-    for art in batch:
-        p = preds.get(art["url"], {})
+BATCH_SIZE = 25
+total_batches = (len(all_articles) + BATCH_SIZE - 1) // BATCH_SIZE
+
+for b_num, start in enumerate(range(0, len(all_articles), BATCH_SIZE), start=1):
+    batch = all_articles[start : start + BATCH_SIZE]
+    print(f"Classifying batch {b_num}/{total_batches} ({len(batch)} items)...")
+    preds = {p["idx"]: p for p in classify_batch_with_retry(batch)}
+    for idx, art in enumerate(batch):
+        p = preds.get(idx, {})
         if p.get("role_tag") == "false positive":
             continue
         tagged_rows.append({
@@ -240,6 +255,9 @@ for i in range(0, len(all_articles), BATCH_SIZE):
             "outlet_tier": p.get("outlet_tier", "Regional / Syndicated / Other"),
             "rationale": p.get("rationale", ""),
         })
+    with open(PARTIAL_FILE, "w", encoding="utf-8") as f:
+        json.dump(tagged_rows, f)
+    time.sleep(2)
 
 fieldnames = ["organization", "seendate", "title", "domain", "outlet_tier", "sourcecountry", "language", "role_tag", "staff_oped", "url", "rationale"]
 with open("mentions_all_6.csv", "w", newline="", encoding="utf-8") as f:
@@ -265,6 +283,6 @@ with open("tag_audit_10.csv", "w", newline="", encoding="utf-8") as f:
             "is_correct_1_or_0": "",
         })
 
-print("Done! Saved mentions_all_6.csv and tag_audit_10.csv.")
+print(f"Done! Kept {len(tagged_rows)} mentions. Saved mentions_all_6.csv and tag_audit_10.csv.")
 EOF
 python3 -u media_mentions.py
