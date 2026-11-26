@@ -1,0 +1,148 @@
+import csv
+import json
+import random
+import time
+import urllib.parse
+import urllib.request
+from google import genai
+from google.genai import types
+
+ORGS = [
+    {
+        "org": "CAIDP",
+        "query": '("Center for AI and Digital Policy" OR "Center for AI & Digital Policy" OR "CAIDP") -domain:caidp.org',
+        "exclude_domains": {"caidp.org", "www.caidp.org"},
+    },
+    {
+        "org": "EPIC",
+        "query": '("Electronic Privacy Information Center" OR ("EPIC" AND ("AI" OR "privacy" OR "FTC"))) -domain:epic.org',
+        "exclude_domains": {"epic.org", "www.epic.org"},
+    },
+    {
+        "org": "AI Now Institute",
+        "query": '("AI Now Institute" OR ("AI Now" AND "artificial intelligence")) -domain:ainowinstitute.org',
+        "exclude_domains": {"ainowinstitute.org", "www.ainowinstitute.org"},
+    },
+    {
+        "org": "Stanford HAI",
+        "query": '("Stanford HAI" OR "Stanford Institute for Human-Centered AI" OR "Human-Centered Artificial Intelligence") -domain:hai.stanford.edu',
+        "exclude_domains": {"hai.stanford.edu"},
+    },
+    {
+        "org": "Future of Life Institute",
+        "query": '("Future of Life Institute" OR ("FLI" AND "artificial intelligence")) -domain:futureoflife.org',
+        "exclude_domains": {"futureoflife.org", "www.futureoflife.org"},
+    },
+    {
+        "org": "Data & Society",
+        "query": '("Data & Society" OR "Data and Society") -domain:datasociety.net',
+        "exclude_domains": {"datasociety.net", "www.datasociety.net"},
+    },
+]
+
+def fetch_gdelt_30d(org_cfg):
+    url = (
+        "https://api.gdeltproject.org/api/v2/doc/doc?"
+        f"query={urllib.parse.quote(org_cfg['query'])}"
+        "&mode=artlist&timespan=30d&maxrecords=250&sort=DateDesc&format=json"
+    )
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+
+    seen_urls = set()
+    cleaned = []
+    for item in data.get("articles", []):
+        domain = item.get("domain", "").lower().strip()
+        art_url = item.get("url", "").strip()
+        if not art_url or art_url in seen_urls:
+            continue
+        if any(domain == ex or domain.endswith("." + ex) for ex in org_cfg["exclude_domains"]):
+            continue
+        seen_urls.add(art_url)
+        cleaned.append({
+            "organization": org_cfg["org"],
+            "seendate": item.get("seendate", ""),
+            "title": item.get("title", "").strip(),
+            "domain": domain,
+            "sourcecountry": item.get("sourcecountry", ""),
+            "language": item.get("language", ""),
+            "url": art_url,
+        })
+    return cleaned
+
+all_articles = []
+for cfg in ORGS:
+    rows = fetch_gdelt_30d(cfg)
+    print(f"{cfg['org']}: {len(rows)} external mentions")
+    all_articles.extend(rows)
+    time.sleep(6)  # Respect GDELT's 1 request per 5 seconds rate limit
+
+client = genai.Client()
+
+def classify_batch(batch):
+    prompt = f"""
+Classify each external news mention of the target organization.
+1. "role_tag": Choose strictly ONE of:
+   - "expert source" (staff/leaders quoted or interviewed for expertise/commentary)
+   - "cited research" (organization's report, index, study, or data cited)
+   - "advocate" (organization's petition, amicus brief, policy letter, or campaign covered)
+   - "criticized" (organization or its positions critiqued or challenged)
+   - "false positive" (unrelated acronym or wrong entity)
+2. "staff_oped": Boolean (true if the piece is an op-ed, guest essay, or bylined commentary authored by the organization's staff; false otherwise — keep op-eds strictly separate from third-party quotes).
+3. "outlet_tier": Choose ONE of ["Major National / Global", "Tech & Policy Trade", "Academic / Institutional", "Regional / Syndicated / Other"].
+
+Use only the provided metadata. Return a JSON array matching input order with keys: url, role_tag, staff_oped, outlet_tier, rationale.
+
+Articles:
+{json.dumps(batch, indent=2)}
+"""
+    resp = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=prompt,
+        config=types.GenerateContentConfig(response_mime_type="application/json"),
+    )
+    return json.loads(resp.text)
+
+tagged_rows = []
+BATCH_SIZE = 40
+for i in range(0, len(all_articles), BATCH_SIZE):
+    batch = all_articles[i : i + BATCH_SIZE]
+    preds = {p["url"]: p for p in classify_batch(batch)}
+    for art in batch:
+        p = preds.get(art["url"], {})
+        if p.get("role_tag") == "false positive":
+            continue
+        tagged_rows.append({
+            **art,
+            "role_tag": p.get("role_tag", "advocate"),
+            "staff_oped": "Yes" if p.get("staff_oped") else "No",
+            "outlet_tier": p.get("outlet_tier", "Regional / Syndicated / Other"),
+            "rationale": p.get("rationale", ""),
+        })
+
+# 1. Write full tracker dataset (import into Google Sheet tab: Raw_Mentions)
+fieldnames = ["organization", "seendate", "title", "domain", "outlet_tier", "sourcecountry", "language", "role_tag", "staff_oped", "url", "rationale"]
+with open("mentions_all_6.csv", "w", newline="", encoding="utf-8") as f:
+    writer = csv.DictWriter(f, fieldnames=fieldnames)
+    writer.writeheader()
+    writer.writerows(tagged_rows)
+
+# 2. Write 10-row random audit sample (import into Google Sheet tab: Tag_Audit_10)
+sample_10 = random.sample(tagged_rows, min(10, len(tagged_rows)))
+with open("tag_audit_10.csv", "w", newline="", encoding="utf-8") as f:
+    audit_fields = ["organization", "title", "domain", "url", "role_tag", "staff_oped", "human_verified_role", "human_verified_oped", "is_correct_1_or_0"]
+    writer = csv.DictWriter(f, fieldnames=audit_fields)
+    writer.writeheader()
+    for row in sample_10:
+        writer.writerow({
+            "organization": row["organization"],
+            "title": row["title"],
+            "domain": row["domain"],
+            "url": row["url"],
+            "role_tag": row["role_tag"],
+            "staff_oped": row["staff_oped"],
+            "human_verified_role": "",
+            "human_verified_oped": "",
+            "is_correct_1_or_0": "",
+        })
