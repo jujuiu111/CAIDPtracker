@@ -1,3 +1,4 @@
+cat << 'EOF' > media_mentions.py
 import csv
 import json
 import random
@@ -59,11 +60,11 @@ def is_excluded(domain, exclude_set):
     d = domain.lower().strip()
     return any(d == ex or d.endswith("." + ex) for ex in exclude_set)
 
-def fetch_gdelt_with_retry(org_cfg, max_retries=2):
+def fetch_gdelt_with_retry(org_cfg, max_retries=1):
     url = (
         "https://api.gdeltproject.org/api/v2/doc/doc?"
         f"query={urllib.parse.quote(org_cfg['gdelt_query'])}"
-        "&mode=artlist&timespan=30d&maxrecords=250&sort=DateDesc&format=json"
+        "&mode=artlist×pan=30d&maxrecords=250&sort=DateDesc&format=json"
     )
     for attempt in range(max_retries + 1):
         try:
@@ -90,9 +91,8 @@ def fetch_gdelt_with_retry(org_cfg, max_retries=2):
             return cleaned
         except urllib.error.HTTPError as e:
             if e.code == 429 and attempt < max_retries:
-                wait_s = 15 * (attempt + 1)
-                print(f"  GDELT 429 rate-limited on {org_cfg['org']}; waiting {wait_s}s to retry...")
-                time.sleep(wait_s)
+                print(f"  GDELT 429 on {org_cfg['org']}; waiting 10s before fallback...")
+                time.sleep(10)
             else:
                 raise
 
@@ -233,3 +233,5 @@ with open("tag_audit_10.csv", "w", newline="", encoding="utf-8") as f:
         })
 
 print("Done! Saved mentions_all_6.csv and tag_audit_10.csv.")
+EOF
+python3 -u media_mentions.py
