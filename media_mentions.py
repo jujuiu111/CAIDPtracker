@@ -1,16 +1,19 @@
 cat << 'EOF' > media_mentions.py
 import csv
 import json
+import os
 import random
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from email.utils import parsedate_to_datetime
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from google import genai
 from google.genai import types
+
+CACHE_FILE = "raw_mentions_cache.json"
 
 ORGS = [
     {
@@ -52,58 +55,66 @@ ORGS = [
 ]
 
 HEADERS = {
-    "User-Agent": "CAIDP-Research-Tracker/1.0 (mailto:research@example.org)",
+    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
     "Accept": "application/json, application/xml, text/xml, */*",
 }
 
+def ascii_safe(text):
+    return (text or "").encode("ascii", "ignore").decode("ascii")
+
 def is_excluded(domain, exclude_set):
-    d = domain.lower().strip()
+    d = (domain or "").lower().strip()
     return any(d == ex or d.endswith("." + ex) for ex in exclude_set)
 
-def fetch_gdelt_with_retry(org_cfg, max_retries=1):
+def fetch_gdelt_once(org_cfg):
+    safe_q = ascii_safe(org_cfg["gdelt_query"])
     url = (
         "https://api.gdeltproject.org/api/v2/doc/doc?"
-        f"query={urllib.parse.quote(org_cfg['gdelt_query'])}"
+        f"query={urllib.parse.quote(safe_q, safe='()*\"')}"
         "&mode=artlist×pan=30d&maxrecords=250&sort=DateDesc&format=json"
+    )
+    req = urllib.request.Request(url, headers=HEADERS)
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+
+    seen_urls = set()
+    cleaned = []
+    for item in data.get("articles", []):
+        domain = (item.get("domain") or "").lower().strip()
+        art_url = (item.get("url") or "").strip()
+        if not art_url or art_url in seen_urls or is_excluded(domain, org_cfg["exclude_domains"]):
+            continue
+        seen_urls.add(art_url)
+        cleaned.append({
+            "organization": org_cfg["org"],
+            "seendate": item.get("seendate", ""),
+            "title": (item.get("title") or "").strip(),
+            "domain": domain,
+            "sourcecountry": item.get("sourcecountry", ""),
+            "language": item.get("language", ""),
+            "url": art_url,
+        })
+    return cleaned
+
+def fetch_google_news_rss_with_backoff(org_cfg, max_retries=3):
+    safe_q = ascii_safe(org_cfg["rss_query"])
+    rss_url = (
+        "https://news.google.com/rss/search?"
+        f"q={urllib.parse.quote(safe_q)}&hl=en-US&gl=US&ceid=US:en"
     )
     for attempt in range(max_retries + 1):
         try:
-            req = urllib.request.Request(url, headers=HEADERS)
+            req = urllib.request.Request(rss_url, headers=HEADERS)
             with urllib.request.urlopen(req, timeout=30) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            seen_urls = set()
-            cleaned = []
-            for item in data.get("articles", []):
-                domain = item.get("domain", "").lower().strip()
-                art_url = item.get("url", "").strip()
-                if not art_url or art_url in seen_urls or is_excluded(domain, org_cfg["exclude_domains"]):
-                    continue
-                seen_urls.add(art_url)
-                cleaned.append({
-                    "organization": org_cfg["org"],
-                    "seendate": item.get("seendate", ""),
-                    "title": item.get("title", "").strip(),
-                    "domain": domain,
-                    "sourcecountry": item.get("sourcecountry", ""),
-                    "language": item.get("language", ""),
-                    "url": art_url,
-                })
-            return cleaned
+                xml_bytes = resp.read()
+            break
         except urllib.error.HTTPError as e:
             if e.code == 429 and attempt < max_retries:
-                print(f"  GDELT 429 on {org_cfg['org']}; waiting 10s before fallback...")
-                time.sleep(10)
+                wait_s = 25 * (attempt + 1)
+                print(f"  RSS 429 rate-limit on {org_cfg['org']}; sleeping {wait_s}s (attempt {attempt + 1}/{max_retries})...")
+                time.sleep(wait_s)
             else:
                 raise
-
-def fetch_google_news_rss(org_cfg):
-    rss_url = (
-        "https://news.google.com/rss/search?"
-        f"q={urllib.parse.quote(org_cfg['rss_query'])}&hl=en-US&gl=US&ceid=US:en"
-    )
-    req = urllib.request.Request(rss_url, headers=HEADERS)
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        xml_bytes = resp.read()
 
     root = ET.fromstring(xml_bytes)
     cutoff = datetime.now(timezone.utc) - timedelta(days=30)
@@ -143,27 +154,49 @@ def fetch_google_news_rss(org_cfg):
         })
     return cleaned
 
+# Load existing cache if present so completed orgs aren't re-fetched
+cached_by_org = {}
+if os.path.exists(CACHE_FILE):
+    try:
+        with open(CACHE_FILE, "r", encoding="utf-8") as f:
+            cached_by_org = json.load(f)
+    except Exception:
+        cached_by_org = {}
+
 all_articles = []
-use_fallback = False
+use_rss_only = False
 
 for cfg in ORGS:
-    if not use_fallback:
+    org_name = cfg["org"]
+    if org_name in cached_by_org and len(cached_by_org[org_name]) > 0:
+        rows = cached_by_org[org_name]
+        print(f"[Cached] {org_name}: {len(rows)} external mentions")
+        all_articles.extend(rows)
+        continue
+
+    if not use_rss_only:
         try:
-            rows = fetch_gdelt_with_retry(cfg)
-            print(f"[GDELT] {cfg['org']}: {len(rows)} external mentions")
+            rows = fetch_gdelt_once(cfg)
+            print(f"[GDELT] {org_name}: {len(rows)} external mentions")
+            cached_by_org[org_name] = rows
+            with open(CACHE_FILE, "w", encoding="utf-8") as f:
+                json.dump(cached_by_org, f, indent=2)
             all_articles.extend(rows)
             time.sleep(8)
             continue
         except Exception as e:
-            print(f"[GDELT blocked/429] Switching to Google News RSS fallback ({e})")
-            use_fallback = True
+            print(f"[GDELT unavailable -> RSS] {org_name}: {e}")
+            use_rss_only = True
 
-    rows = fetch_google_news_rss(cfg)
-    print(f"[Google News RSS] {cfg['org']}: {len(rows)} external mentions")
+    rows = fetch_google_news_rss_with_backoff(cfg)
+    print(f"[Google News RSS] {org_name}: {len(rows)} external mentions")
+    cached_by_org[org_name] = rows
+    with open(CACHE_FILE, "w", encoding="utf-8") as f:
+        json.dump(cached_by_org, f, indent=2)
     all_articles.extend(rows)
-    time.sleep(2)
+    time.sleep(12)
 
-print(f"\nTotal raw external mentions fetched: {len(all_articles)}")
+print(f"\nTotal raw external mentions ready for Gemini classification: {len(all_articles)}")
 
 client = genai.Client()
 
