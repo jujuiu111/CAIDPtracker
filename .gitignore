@@ -1,0 +1,20 @@
+# Python environment
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# macOS files
+.DS_Store
+
+# API keys and credentials
+.env
+.env.*
+!.env.example
+*credentials*.json
+*secrets*.json
+
+# Temporary backups
+*_backup.csv
+*_before_org_fix.csv

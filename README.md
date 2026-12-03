@@ -46,3 +46,64 @@ Open `outlets.csv` in Excel or Google Sheets and add a row for any outlet in `un
 Both sources are free and need no API key.
 - **GDELT DOC 2.0 API**: global news monitoring, gives outlet country. Allows about one request every 5 seconds, so the tracker pauses between searches.
 - **Google News RSS**: broader U.S. coverage, but links are Google redirects and it gives no country.
+
+## Peer benchmarking and AI classification
+
+The tracker compares CAIDP with five proposed peers:
+- Electronic Privacy Information Center (EPIC)
+- AI Now Institute
+- Stanford Institute for Human-Centered AI (HAI)
+- Future of Life Institute (FLI)
+- Data & Society
+
+The peer set is proposed and requires CAIDP approval.
+
+### Classify articles
+
+Set the `OPENAI_API_KEY` environment variable before running the classifier. Never commit API keys to GitHub.
+
+```bash
+python classify.py --validate
+python classify.py --all
+
+python summarize.py
+This creates four reporting files:
+- chart1_share_of_voice.csv
+- chart2_outlet_mix.csv
+- chart3_roles_quote_rate.csv
+- audit_summary.csv
+
+Import the three chart CSV files into Google Sheets to update the dashboard.
+
+## December 2026 test run
+
+- Total records: 240
+- Successfully classified: 192
+- Unknown: 48
+- Provisional eligible earned-media mentions: 138
+- Manual validation sample: 10 articles
+
+Agreement on comparable manual labels:
+- Media roles: 5/6
+- Direct quotations: 7/7
+- Coverage types: 6/7
+
+These figures are provisional, not comprehensive media coverage totals.
+
+## Known limitations
+
+- GDELT was rate-limited during the December 2 run.
+- Six legacy CAIDP records require manual relevance verification.
+- Some publisher websites restrict automated article retrieval.
+- Outlet classifications remain incomplete.
+- The five peer organizations are proposed pending CAIDP approval.
+- Historical baselines of 22, 93, and 323 mentions used different scopes and should not be combined.
+
+## Monthly update workflow
+
+1. Run python tracker.py --days 30 to retrieve recent articles.
+2. Resolve Google News links, run python classify.py --all, and manually review uncertain classifications.
+3. Run python summarize.py and import the updated CSV files into Google Sheets.
+4. Document the reporting period, unresolved records, exclusions, and any methodological changes.
+
+IMPORTANT: The tracker appends records across runs, so reporting must be restricted to the intended 30-day window. Current outputs require human quality checks before publication.

@@ -1,0 +1,9 @@
+﻿Metric,Value
+Source rows,240
+AI-classified rows,192
+Unknown/unretrievable rows,48
+Provisional earned-media rows in 30-day window,138
+Manually reviewed rows marked Reviewed,0
+Reporting window,Dates drawn from machine current UTC day minus 30 days
+Acquisition source,Google News RSS unless tracker.py explicitly re-enabled GDELT
+Warning,Provisional: complete independent hand review before claiming confirmed press visibility
