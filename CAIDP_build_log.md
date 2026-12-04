@@ -36,3 +36,10 @@ Ten articles were reviewed manually. Agreement on comparable labels was 5/6 for 
 - Make the rolling 30-day reporting filter explicit.
 - Reduce manual Google News URL-decoding work.
 - Confirm the peer organization set with CAIDP.
+
+## 7. Tracker v2 update (December 3, 2026)
+- `tracker.py` now reads the organizations and search terms from `organizations.csv` instead of the code. Organization names match `classify.py` and `summarize.py`.
+- Added `--days 90` backfill (split into 30-day windows) and `--orgs` to run only some organizations. The pause between GDELT searches is now 20 seconds.
+- `classify.py` now rechecks the 30-day window for stories labeled in earlier runs, so last month's stories drop out of the charts.
+- README rewritten for CAIDP staff, with the full monthly workflow, troubleshooting and OpenAI costs.
+- Combined the December 2 run (240 stories) with the 90-day backfill (492 stories, 99 of them from GDELT). After removing duplicates, `mentions.csv` has 591 stories. The 351 new stories still need `python3 classify.py --all` before the charts include them.

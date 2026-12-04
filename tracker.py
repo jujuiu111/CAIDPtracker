@@ -363,7 +363,7 @@ def write_csv(path, rows, columns):
         w.writerows(rows)
 
 
-def run(days=30, session=requests, pause=10, only=None, today=None):
+def run(days=30, session=requests, pause=20, only=None, today=None):
     outlets = load_outlets()
     pulled = []
     for org, label, query in load_orgs(only=only):
@@ -381,7 +381,7 @@ def run(days=30, session=requests, pause=10, only=None, today=None):
                 except Exception as e:  # keep going if one source fails
                     print(f"  {span:<15} {source:<12} failed: {e}")
                 if fetch is fetch_gdelt:
-                    time.sleep(pause)  # GDELT allows about one request every 5 seconds
+                    time.sleep(pause)  # GDELT rate-limits fast requests, so wait between searches
 
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     for m in pulled:

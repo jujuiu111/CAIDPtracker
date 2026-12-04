@@ -95,6 +95,10 @@ def llm_label(row,body,evidence_url):
     pieces=[c.get('text','') for arr in outputs for c in arr if c.get('type')=='output_text']
     return json.loads(''.join(pieces))
 
+def eligible(item):
+    # Only confirmed, externally earned, nonduplicate stories inside the window count toward the dashboard.
+    return 'Yes' if (item.get('llm_relevant')=='Yes' and item.get('llm_coverage_type')=='Earned media' and item.get('llm_status')=='classified' and item.get('duplicate','No')=='No' and item.get('in_30_day_window')=='Yes') else 'No'
+
 def normalize(x):return str(x or '').strip().lower()
 
 def main():
@@ -110,7 +114,11 @@ def main():
     for idx,row in enumerate(rows,1):
         item=dict(row);identity=(row.get('organization'),row.get('headline'),row.get('web_address'))
         if identity in previous and previous[identity].get('llm_status')=='classified':
-            completed.append(previous[identity]);continue
+            # Reuse the earlier label, but recheck the 30-day window so last month's stories drop out of the charts.
+            item=dict(previous[identity])
+            item['in_30_day_window']='Yes' if start.isoformat()<=item.get('date','')<=now.isoformat() else 'No'
+            item['report_eligible']=eligible(item)
+            completed.append(item);continue
         item['in_30_day_window']='Yes' if start.isoformat()<=row.get('date','')<=now.isoformat() else 'No'
         # Original tracker already deduplicates headline + publisher within each organization.
         # Manual review can override this if syndication/near-duplicates are discovered.
@@ -131,7 +139,7 @@ def main():
                       llm_evidence_url=url,llm_notes=result.get('notes',''),llm_status='classified')
                 except Exception as e:item['llm_notes']=str(e)[:240]
         # Only confirmed, externally earned, nonduplicates, inside window contribute to primary dashboard.
-        item['report_eligible']='Yes' if (item.get('llm_relevant')=='Yes' and item.get('llm_coverage_type')=='Earned media' and item.get('llm_status')=='classified' and item.get('duplicate','No')=='No' and item['in_30_day_window']=='Yes') else 'No'
+        item['report_eligible']=eligible(item)
         completed.append(item);write(output,completed)
         print(f"{idx}/{len(rows)} {row.get('organization','?')}: {item['llm_status']} / {item.get('llm_coverage_type')}",flush=True)
         time.sleep(.15)
