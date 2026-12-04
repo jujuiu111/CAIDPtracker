@@ -1,12 +1,15 @@
-"""CAIDP media tracker v1.
+"""CAIDP media tracker v2.
 
-Pulls the last N days of CAIDP news mentions from GDELT and Google News RSS,
-tags each outlet using outlets.csv, removes duplicates, and appends new rows
-to mentions.csv.
+Pulls news mentions of CAIDP and its peer organizations from GDELT and
+Google News RSS, tags each outlet using outlets.csv, removes duplicates, and
+saves everything to one file, mentions.csv.
+
+Who gets searched, and with which search terms, is set in organizations.csv.
 
 Usage:
-    python tracker.py            # last 30 days
-    python tracker.py --days 7   # last 7 days
+    python tracker.py                    # last 30 days, all organizations
+    python tracker.py --days 90          # 90-day backfill
+    python tracker.py --orgs CAIDP,EPIC  # only some organizations
 """
 
 import argparse
@@ -25,44 +28,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUTLETS_FILE = os.path.join(HERE, "outlets.csv")
 MENTIONS_FILE = os.path.join(HERE, "mentions.csv")
 REVIEW_FILE = os.path.join(HERE, "unclassified_outlets.csv")
+ORGS_FILE = os.path.join(HERE, "organizations.csv")
 
-ORGANIZATIONS = {
-    "CAIDP": [
-        '"Center for AI and Digital Policy"',
-        "CAIDP",
-    ],
-    "EPIC": [
-        '"Electronic Privacy Information Center"',
-    ],
-    "AI Now": [
-        '"AI Now Institute"',
-    ],
-    "Stanford HAI": [
-        '"Stanford Institute for Human-Centered Artificial Intelligence"',
-        '"Stanford HAI"',
-    ],
-    "FLI": [
-        '"Future of Life Institute"',
-    ],
-    "Data & Society": [
-        '"Data & Society Research Institute"',
-        '"Data & Society"',
-    ],
-}
+# Searches longer than this are split into windows of this many days, because
+# GDELT returns at most 250 articles and Google News about 100 per search.
+WINDOW_DAYS = 30
 
 COLUMNS = [
-    "organization",
-    "date",
-    "headline",
-    "outlet",
-    "web_address",
-    "link",
-    "outlet_country",
-    "outlet_type",
-    "found_by",
-    "search_term",
-    "needs_review",
-    "first_seen",
+    "organization", "date", "headline", "outlet", "web_address", "link", "outlet_country",
+    "outlet_type", "found_by", "search_term", "needs_review", "first_seen",
 ]
 
 # Words that suggest an "acronym only" hit is really about AI policy.
@@ -170,7 +144,7 @@ def classify(mention, outlets):
 
 def is_unrelated(mention):
     """True for acronym-only hits that match a known other 'CAIDP'."""
-    if mention.get("organization") not in (None, "CAIDP"):
+    if mention.get("organization", "CAIDP") != "CAIDP":
         return False
     if "full name" in mention["search_term"]:
         return False
@@ -182,7 +156,8 @@ def flag_for_review(mention):
     """Acronym-only hits whose headline shows no AI/policy context may be a
     different 'CAIDP' and are flagged for a human check."""
     notes = []
-    if mention["search_term"] == "acronym" and not AI_WORDS.search(mention["headline"]):
+    if (mention.get("organization", "CAIDP") == "CAIDP" and mention["search_term"] == "acronym"
+            and not AI_WORDS.search(mention["headline"])):
         notes.append("acronym only, check it is this CAIDP")
     if mention["outlet_type"] == "Unclassified":
         notes.append("outlet not in outlets.csv")
@@ -208,12 +183,14 @@ def get_with_retry(session, url, tries=5, wait=15):
     return r
 
 
-def fetch_gdelt(term_label, query, days, session=requests):
-    """GDELT DOC 2.0 API, article list mode."""
+def fetch_gdelt(term_label, query, start, end, session=requests):
+    """GDELT DOC 2.0 API, article list mode, for one date window.
+    GDELT keeps about 3 months of articles, so it can cover a 90-day backfill."""
     url = (
         "https://api.gdeltproject.org/api/v2/doc/doc?query="
         + quote(query)
-        + f"&mode=artlist&format=json&maxrecords=250&timespan={days}d&sort=datedesc"
+        + "&mode=artlist&format=json&maxrecords=250&sort=datedesc"
+        + f"&startdatetime={start:%Y%m%d}000000&enddatetime={end:%Y%m%d}235959"
     )
     r = get_with_retry(session, url)
     try:
@@ -257,13 +234,17 @@ SOCIAL_DOMAINS = {"linkedin.com", "x.com", "twitter.com", "facebook.com",
                   "instagram.com", "youtube.com", "tiktok.com", "reddit.com"}
 
 
-def fetch_google_news(term_label, query, days, session=requests):
-    """Google News RSS search across several editions. Uses an after: date
-    rather than when:Nd, which drops stories the outlet dated in the future."""
-    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+def fetch_google_news(term_label, query, start, end, session=requests):
+    """Google News RSS search across several editions, for one date window.
+    Uses after:/before: dates rather than when:Nd, which drops stories the
+    outlet dated in the future. Google News mostly returns recent stories,
+    so older windows may come back thin; GDELT covers those dates."""
+    since = start.strftime("%Y-%m-%d")
+    until = (end + timedelta(days=1)).strftime("%Y-%m-%d")
     rows = []
     for hl, gl, ceid in GOOGLE_EDITIONS:
-        url = ("https://news.google.com/rss/search?q=" + quote(f"{query} after:{since}")
+        url = ("https://news.google.com/rss/search?q="
+               + quote(f"{query} after:{since} before:{until}")
                + f"&hl={hl}&gl={gl}&ceid={ceid}")
         r = session.get(url, timeout=30)
         r.raise_for_status()
@@ -300,23 +281,14 @@ def parse_google_rss(xml_text, term_label):
 
 # ---------- dedupe ----------
 
-
 def keys_for(m):
-    org = m.get("organization") or "CAIDP"
-
-    keys = {
-        "t:" + org + "|" +
-        normalize_title(m["headline"]) +
-        "|" + m["web_address"]
-    }
-
+    """Two ways a mention can match another: same URL, or same headline at
+    the same outlet (Google News links are redirects, so URLs differ)."""
+    org = m.get("organization", "") + "|"
+    keys = {org + "t:" + normalize_title(m["headline"]) + "|" + m["web_address"]}
     if m["link"] and "news.google.com" not in m["link"]:
-        keys.add(
-            "u:" + org + "|" + normalize_url(m["link"])
-        )
-
+        keys.add(org + "u:" + normalize_url(m["link"]))
     return keys
-
 
 
 def merge(existing, new):
@@ -348,16 +320,40 @@ def dedupe(mentions):
 
 # ---------- run ----------
 
-
 def read_mentions(path=None):
-    if path is None:
-        path = MENTIONS_FILE
-
+    path = path or MENTIONS_FILE
     if not os.path.exists(path):
         return []
-
     with open(path, newline="", encoding="utf-8") as f:
-        return list(csv.DictReader(f))
+        rows = list(csv.DictReader(f))
+    for r in rows:  # rows saved before v2 are all CAIDP
+        if not r.get("organization"):
+            r["organization"] = "CAIDP"
+    return rows
+
+
+def load_orgs(path=None, only=None):
+    """Return [(organization, label, query)] from organizations.csv.
+    `only` limits it to some organizations, e.g. {"CAIDP", "EPIC"}."""
+    with open(path or ORGS_FILE, newline="", encoding="utf-8") as f:
+        rows = [(r["organization"].strip(), r["label"].strip(), r["query"].strip())
+                for r in csv.DictReader(f) if r.get("query", "").strip()]
+    if only:
+        wanted = {o.lower() for o in only}
+        rows = [r for r in rows if r[0].lower() in wanted]
+    return rows
+
+
+def windows(days, size=WINDOW_DAYS, today=None):
+    """Split the last `days` days into [(start, end)] windows, newest first."""
+    end = today or datetime.now(timezone.utc)
+    start_limit = end - timedelta(days=days)
+    out = []
+    while end > start_limit:
+        start = max(end - timedelta(days=size), start_limit)
+        out.append((start, end))
+        end = start - timedelta(days=1)
+    return out
 
 
 def write_csv(path, rows, columns):
@@ -367,40 +363,25 @@ def write_csv(path, rows, columns):
         w.writerows(rows)
 
 
-
-def run(days=30, session=requests, pause=20):
+def run(days=30, session=requests, pause=10, only=None, today=None):
     outlets = load_outlets()
     pulled = []
-
-    for organization, queries in ORGANIZATIONS.items():
-        for query in queries:
-            label = (
-                "acronym"
-                if organization == "CAIDP" and query == "CAIDP"
-                else "full name"
-            )
-
-            for fetch in (fetch_google_news,):
+    for org, label, query in load_orgs(only=only):
+        print(f"{org} ({label})")
+        for start, end in windows(days, today=today):
+            span = f"{start:%b %d}-{end:%b %d}"
+            for fetch in (fetch_gdelt, fetch_google_news):
+                source = "GDELT" if fetch is fetch_gdelt else "Google News"
                 try:
-                    rows = fetch(label, query, days, session=session)
-
-                    for row in rows:
-                        row["organization"] = organization
-
-                    print(
-                        f"{organization}: {fetch.__name__}: "
-                        f"{len(rows)} results"
-                    )
-
+                    rows = fetch(label, query, start, end, session=session)
+                    for r in rows:
+                        r["organization"] = org
+                    print(f"  {span:<15} {source:<12} {len(rows):>4} results")
                     pulled.extend(rows)
-
-                except Exception as e:
-                    print(
-                        f"{organization}: {fetch.__name__} failed: {e}"
-                    )
-
-                time.sleep(pause)
-
+                except Exception as e:  # keep going if one source fails
+                    print(f"  {span:<15} {source:<12} failed: {e}")
+                if fetch is fetch_gdelt:
+                    time.sleep(pause)  # GDELT allows about one request every 5 seconds
 
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     for m in pulled:
@@ -428,6 +409,11 @@ def run(days=30, session=requests, pause=20):
               ["outlet", "domain"])
 
     print(f"\nPulled {len(pulled)} raw results; {len(combined)} total in mentions.csv")
+    counts = {}
+    for m in combined:
+        counts[m["organization"]] = counts.get(m["organization"], 0) + 1
+    for org, n in sorted(counts.items(), key=lambda x: -x[1]):
+        print(f"  {org:<26} {n:>4}")
     print(f"{len(excluded)} unrelated 'CAIDP' results moved to excluded_mentions.csv")
     print(f"{len(unclassified)} outlets need a type in outlets.csv (see unclassified_outlets.csv)")
     return combined
@@ -435,5 +421,7 @@ def run(days=30, session=requests, pause=20):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--days", type=int, default=30)
-    run(days=ap.parse_args().days)
+    ap.add_argument("--days", type=int, default=30, help="how many days back to search")
+    ap.add_argument("--orgs", default="", help="comma-separated organizations, e.g. CAIDP,EPIC")
+    args = ap.parse_args()
+    run(days=args.days, only=[o for o in args.orgs.split(",") if o.strip()] or None)
