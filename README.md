@@ -1,6 +1,6 @@
 # CAIDP Media Tracker
 
-> **Dashboard:** [Looker Studio Dashboard]([url](https://datastudio.google.com/reporting/fd9e1c40-4573-4bf8-a4b8-63aaf152c3c9))
+> **Dashboard:** [Looker Studio Dashboard]([https://datastudio.google.com/reporting/fd9e1c40-4573-4bf8-a4b8-63aaf152c3c9])
 >
 > **Owner at CAIDP:** [CAIDP staff member, to confirm]
 
